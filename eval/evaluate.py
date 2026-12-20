@@ -10,13 +10,15 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from llg.detector import SAFE, UNCERTAIN, classify  # noqa: E402
+from llg.detector import SAFE, UNCERTAIN, classify, rule_check  # noqa: E402
 
 use_llm = "--llm" in sys.argv
 rows = list(csv.DictReader(Path(__file__).with_name("dataset.csv").open(encoding="utf-8")))
 
 results = []
 for r in rows:
+    if use_llm and rule_check(r["url"]).label == UNCERTAIN:
+        time.sleep(6)  # ponytail: stay under the Gemini free tier's per-minute limit; drop on a paid key
     t0 = time.perf_counter()
     v = classify(r["url"], use_llm=use_llm)
     ms = (time.perf_counter() - t0) * 1000
@@ -30,7 +32,8 @@ def report(name, subset):
     tp = sum(map(blocked, pos))
     fp = sum(map(blocked, neg))
     rule_decided = sum(1 for x in subset if x[1].by == "rules" and x[1].label != UNCERTAIN)
-    rule_ms = [x[2] for x in subset if x[1].by == "rules"]
+    # in --llm mode an UNCERTAIN row also spent time on a failed LLM call: not rule latency
+    rule_ms = [x[2] for x in subset if x[1].by == "rules" and (x[1].label != UNCERTAIN or not use_llm)]
     print(f"\n[{name}] {len(pos)} with key, {len(neg)} normal")
     print(f"  recall            {tp}/{len(pos)} = {tp / max(len(pos), 1):.1%}")
     print(f"  false-block rate  {fp}/{len(neg)} = {fp / max(len(neg), 1):.1%}")

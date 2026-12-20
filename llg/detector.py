@@ -144,8 +144,11 @@ def llm_check(url: str, notes: str) -> tuple:
     try:
         if provider == "gemini":
             from google import genai
-            resp = genai.Client().models.generate_content(  # reads GEMINI_API_KEY
-                model=os.environ.get("LLG_GEMINI_MODEL", "gemini-flash-latest"),
+            # reads GEMINI_API_KEY; keep the ref: a GC'd client closes its connection.
+            # No retries, 20 s cap: a 429/5xx should fail closed now, not stall the submission for minutes.
+            client = genai.Client(http_options={"timeout": 20_000, "retry_options": {"attempts": 1}})
+            resp = client.models.generate_content(
+                model=os.environ.get("LLG_GEMINI_MODEL", "gemini-3.5-flash-lite"),
                 contents=prompt,
                 config={"response_mime_type": "application/json", "response_json_schema": LLM_SCHEMA},
             )
