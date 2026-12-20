@@ -80,9 +80,9 @@ digraph G {
   U [label="urlscan.io 公開紀錄", fillcolor="#fef3c7", color="#d97706"];
   {rank=same; A; W;} {rank=same; U; C;}
   A -> W [label="  ① 用受害者 email 按「忘記密碼」  "];
-  W -> C [label="  ② 寄出重設信"];
+  W -> C [label=<<table border="0" cellpadding="0"><tr><td width="120" align="left">② 寄出重設信</td></tr></table>>];
   U -> C [dir=back, label="  ③ 自動以 Public 送審  ", color="#d97706", fontcolor="#b45309"];
-  A -> U [dir=back, label="  ④ 搜尋 domain:網站\n  拿到連結、改密碼", color="#dc2626", fontcolor="#b91c1c"];
+  A -> U [dir=back, label=<<table border="0" cellpadding="0"><tr><td width="170" align="left" balign="left">④ 搜尋 domain:網站<br/>拿到連結、改密碼</td></tr></table>>, color="#dc2626", fontcolor="#b91c1c"];
 }
 ```
 
@@ -216,18 +216,59 @@ digraph G {
 - 技術：Python＋FastAPI、規則＋熵值、Gemini／Claude API、urlscan 搜尋 API
 
 ## Demo
-### 沒有防護：重設連結出現在公開紀錄，任何人都能改密碼
+### 情境一 沒有防護：SOAR 公開送審，攻擊者一搜就接管帳號
 
-![](figures/leak-search.png)
+<!-- _layout: "a a" "b c" / 3fr 2fr middle -->
 
-![](figures/reset-ok.png)
+::: a
+**① SOAR 把 alice 的重設連結「公開」送審 → 攻擊者搜尋商城網域就找到**
+
+![](figures/scan-found.png)
+:::
+
+::: b
+**② 用連結改密碼、登入**
+
+![](figures/takeover.png)
+:::
+
+::: c
+- 手機、地址、付款卡全看得到
+- 全程只靠**公開搜尋**，沒有入侵
+:::
+
+<style scoped>.body.layout { --fig-max: 100cqw; } .area > p:first-child { margin-bottom: 4px; }</style>
 
 ## Demo
-### 有防護：token 被遮罩；外洩連結 0.4 秒內告警，一鍵作廢
+### 情境二 模組一：SOAR 只改一個網址，token 被遮罩並改成私人
 
+<!-- _layout: middle -->
+
+![](figures/soar-guard.png)
+
+- 有鑰匙的連結：`token=REDACTED`＋**私人**；沒鑰匙的首頁照常**公開**，社群情資不受影響
+- 攻擊者再搜尋：找不到 bob 的連結
+
+## Demo
+### 情境二 模組二：別家公司外洩，商城數秒內發現、一鍵作廢
+
+<!-- _layout: "a a" "b c" / 1fr 1fr middle -->
+
+::: a
 ![](figures/dash-alert.png)
+:::
 
-![](figures/reset-dead.png)
+::: b
+![](figures/link-dead.png)
+:::
+
+::: c
+- carol 的公司沒裝閘道，連結照樣公開
+- 監控拿 token 查商城 DB（**不點連結**）→ 一鍵作廢
+- 攻擊者打開連結：**已作廢**
+:::
+
+<style scoped>.body.layout { --fig-max: 100cqw; }</style>
 
 ## PoC
 ### GitHub 公開、三行指令重現
@@ -236,11 +277,12 @@ digraph G {
 
 ```bash {.no-lines}
 git clone https://github.com/tsai0815/linkleakguard
-./run_demo.sh            # 測試商店、mock urlscan、閘道＋儀表板
+./run_demo.sh            # 商城、信箱＋SOAR、mock urlscan、閘道＋儀表板
 python eval/evaluate.py  # 重現評估結果
 ```
 
 - 模組化（偵測、閘道、監控、儀表板），附 README、測試資料集與 pytest
+- Demo 影片是實際操作的螢幕錄影，`python demo/record_video.py` 可重錄
 
 ## 總結
 ### 網址就是鑰匙
