@@ -25,9 +25,10 @@ SOAR / mail gateway ──POST /api/v1/scan/──▶ LinkLeak Guard :8000 ─�
 | `llg/gateway.py` | FastAPI gateway, policy, audit log, dashboard API |
 | `llg/monitor.py` | Leak monitor (polling, dedup, check, revoke) |
 | `llg/dashboard.html` | Dashboard |
-| `testsite.py` | Test shop: sends fake reset links, admin API to check / revoke tokens |
+| `testsite.py` | DemoMart, a fake shop: login, password reset by email link, admin API to check / revoke tokens |
 | `mock_urlscan.py` | Offline stand-in for urlscan (submit + search API and a public search page) |
-| `demo_soar.py` | Simulated SOAR: pulls every URL from the latest email and submits it for a public scan |
+| `corp.py` | A company's webmail and SOAR console: the playbook submits every URL in incoming mail for a public scan, straight to the scanner or through LinkLeak Guard (one switch) |
+| `demo/` | Demo video recorder (`record_video.py`) and its frame page (`stage.html`) |
 | `eval/` | Test dataset and evaluation script |
 
 ## Install
@@ -41,18 +42,26 @@ python3 -c "import secrets; print(secrets.token_urlsafe(32))"
 
 LLM layer (optional): `LLG_LLM=gemini` with a free key from [Google AI Studio](https://aistudio.google.com/apikey) in `GEMINI_API_KEY`, or `LLG_LLM=on` for Claude (`ant auth login` or `ANTHROPIC_API_KEY`). Gemini's free tier may use prompts to improve Google's products, so use it only with test data; a real deployment needs a paid tier, since the URLs it sees can hold live tokens. Without credentials, `LLG_LLM=off` still runs. URLs the rules are unsure about are then treated as containing a key (fail closed).
 
-## Demo (about 2 minutes)
+## Demo (about 3 minutes)
 
 ```bash
-./run_demo.sh        # starts mock urlscan :8002, test shop :8001, gateway + dashboard :8000
+./run_demo.sh        # mock urlscan :8002, shop :8001, Corp mail + SOAR :8003, Partner mail + SOAR :8004, gateway + dashboard :8000
 ```
 
-1. Open http://localhost:8001 and request a password reset for any email address. The shop "sends" a reset email.
-2. **Without LinkLeak Guard**: `python demo_soar.py --via direct`. Search http://localhost:8002/?q=domain:localhost and the reset link is on the public record. Clicking it lets anyone change the password.
-3. Request another reset. **With LinkLeak Guard**: `python demo_soar.py --via guard`. The dashboard shows "key found, masked + private", and the public search no longer finds the new link. The shop home-page link in the same email has no key, so it still goes out as a public scan.
-4. **Leak monitor**: the link from step 2 is the "leaked by another company's tool" case. Within 10 seconds the monitor finds it, and the dashboard alerts with the token still valid. Click **一鍵作廢 token** (revoke), and the link answers "連結已失效" (link expired).
+1. **Without protection**: on the shop (http://localhost:8001) choose 登入 → 忘記密碼 and enter `alice@corp.example`. The reset email lands in alice's webmail (http://localhost:8003/mail?user=alice@corp.example). The company's SOAR (http://localhost:8003/soar) has already submitted both links in it for a *public* scan. Search the scanner (http://localhost:8002/?q=domain:localhost) and the reset link is there: open it, set a new password, and log in as alice.
+2. **Module 1 · gateway**: in the SOAR console click **改用 LinkLeak Guard**, then request a reset for `bob@corp.example`. The console shows the reset link sent as `token=REDACTED` with a private scan, while the shop home page link still goes out public. The public search has no new reset link.
+3. **Module 2 · monitor**: request a reset for `carol@partner.example`. Her company (http://localhost:8004/soar) has no gateway, so her link is scanned publicly. Within seconds the dashboard (http://localhost:8000) shows the alert with the token still valid (alice's link from step 1 shows up too, as already used). Click **一鍵作廢 token** and the link answers that it was revoked.
 
 The demo runs entirely offline. To use the real urlscan.io, set `LLG_SCAN_BASE=https://urlscan.io` and `URLSCAN_API_KEY`. Submit only fake tokens, and ask urlscan to delete the scans afterwards.
+
+## Demo video
+
+```bash
+.venv/bin/pip install playwright   # once; it drives the Chrome already installed, no browser download
+.venv/bin/python demo/record_video.py   # -> demo/demo.mp4 (needs ffmpeg and Chrome; stop run_demo.sh first)
+```
+
+The script starts its own copy of every service and plays the three steps above in Chrome while recording at 1080p. Every click, keystroke and result in the video really happens; `demo/stage.html` only frames the browser with a flow diagram, the current step and captions.
 
 ## Evaluation
 
@@ -81,6 +90,7 @@ Rules only (2026-12-20, 620 URLs):
 - The LLM layer fails closed: on an error, a refusal or unparseable output, the URL is treated as containing a key.
 - API keys come only from environment variables or `.env`, and `.env` is in `.gitignore`.
 - Every service binds to 127.0.0.1. A real deployment needs authentication in front of the dashboard and the `/api/*` endpoints.
+- Demo stand-ins are not production code: the webmail has no login, the SOAR console's switch has no access control, and the shop keeps accounts in memory (passwords hashed with PBKDF2).
 
 ## Limits
 

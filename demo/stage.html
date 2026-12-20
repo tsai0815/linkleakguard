@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>LinkLeak Guard Demo</title>
+<!-- Recording stage: the real apps run in the iframe; around it, an animated flow diagram, the current step
+     and captions. demo/record_video.py drives the apps and calls the functions at the bottom. -->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #0f172a; color: #e2e8f0;
+         font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+  #top { position: absolute; left: 28px; right: 28px; top: 16px; height: 50px; display: flex; align-items: center; gap: 16px; }
+  #top b { font-size: 24px; color: #fff; } #top .grp { margin-left: auto; color: #94a3b8; font-size: 18px; }
+  #pill { padding: 4px 16px; border-radius: 999px; font-size: 18px; font-weight: 700; background: #334155; transition: background .4s; }
+  /* browser window */
+  #win { position: absolute; left: 28px; top: 80px; width: 1240px; height: 884px; border-radius: 14px; overflow: hidden;
+         background: #fff; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  #bar { height: 50px; background: #e5e7eb; display: flex; align-items: center; gap: 12px; padding: 0 14px; color: #111827; }
+  .dot { width: 13px; height: 13px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+  #actor { font-weight: 700; font-size: 16px; padding: 4px 12px; border-radius: 8px; background: #fff; white-space: nowrap; transition: transform .3s; }
+  #actor.flash { transform: scale(1.12); }
+  #url { flex: 1; background: #fff; border-radius: 8px; padding: 6px 14px; font: 15px ui-monospace, "Cascadia Mono", monospace;
+         white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #374151; }
+  #app { width: 100%; height: 834px; border: 0; display: block; transition: opacity .35s; }
+  /* side panel */
+  #side { position: absolute; left: 1292px; top: 80px; width: 600px; height: 884px; background: #111c33; border-radius: 14px; padding: 18px 20px; }
+  #stitle { font-size: 22px; font-weight: 800; margin: 0 0 6px; }
+  svg { width: 560px; height: 430px; display: block; }
+  .node rect { fill: #1e293b; stroke: #475569; stroke-width: 2; rx: 12; transition: all .35s; }
+  .node text { fill: #e2e8f0; font-size: 17px; font-weight: 700; text-anchor: middle; }
+  .node text.sub { font-size: 14px; font-weight: 500; fill: #94a3b8; }
+  .node.on rect { stroke: #facc15; stroke-width: 4; fill: #2b3548; filter: drop-shadow(0 0 10px #facc15aa); }
+  .node.ghost { opacity: .28; } .node.ghost rect { stroke-dasharray: 6 5; }
+  .node.llg rect { stroke: #22c55e; } .node.llg.on rect { stroke: #4ade80; filter: drop-shadow(0 0 12px #4ade80); }
+  .node.bad rect { stroke: #f87171; }
+  .edge { fill: none; stroke: #334155; stroke-width: 3; transition: stroke .3s; }
+  .edge.hidden, .elabel.hidden { display: none; }
+  .edge.active { stroke-dasharray: 10 8; animation: dash .7s linear infinite; stroke-width: 4; }
+  .edge.active.bad { stroke: #f87171; } .edge.active.good { stroke: #4ade80; } .edge.active.info { stroke: #60a5fa; } .edge.active.warn { stroke: #fbbf24; }
+  @keyframes dash { to { stroke-dashoffset: -18; } }
+  .elabel { fill: #64748b; font-size: 14px; } .elabel.active { fill: #f8fafc; font-weight: 700; }
+  .pkt { r: 8; } .pkt.bad { fill: #f87171; } .pkt.good { fill: #4ade80; } .pkt.info { fill: #60a5fa; } .pkt.warn { fill: #fbbf24; }
+  #steps { list-style: none; margin: 10px 0 0; padding: 0; }
+  #steps li { font-size: 18px; padding: 8px 12px 8px 44px; border-radius: 10px; position: relative; color: #64748b; transition: all .3s; }
+  #steps li::before { content: attr(data-n); position: absolute; left: 12px; top: 8px; font-weight: 800; }
+  #steps li.done { color: #94a3b8; } #steps li.done::before { content: "✓"; color: #4ade80; }
+  #steps li.cur { color: #fff; background: #1e3a8a; font-weight: 700; }
+  #steps li.cur::before { content: "▶"; color: #facc15; }
+  /* caption */
+  #cap { position: absolute; left: 28px; right: 28px; top: 978px; height: 86px; display: flex; align-items: center; justify-content: center;
+         font-size: 30px; font-weight: 700; color: #fff; text-align: center; background: #1e293b; border-radius: 14px; padding: 0 30px; }
+  #cap.swap { animation: capin .45s; } @keyframes capin { from { opacity: 0; transform: translateY(8px); } }
+  /* pointer + highlight, drawn over the iframe */
+  #cur { position: absolute; z-index: 20; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%; pointer-events: none;
+         background: rgba(239,68,68,.35); border: 3px solid #dc2626; transition: left .7s ease, top .7s ease; left: 640px; top: 520px; }
+  #cur.click { animation: clk .45s; } @keyframes clk { 50% { transform: scale(.6); background: rgba(239,68,68,.7); } }
+  #hl { position: absolute; z-index: 15; border: 4px solid #f43f5e; border-radius: 10px; pointer-events: none; display: none;
+        box-shadow: 0 0 18px rgba(244,63,94,.7); animation: pulse 1.2s infinite alternate; }
+  @keyframes pulse { to { border-color: #fb7185; } }
+  /* full-screen cards */
+  #card { position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center;
+          background: #0f172a; opacity: 0; pointer-events: none; transition: opacity .5s; text-align: center; }
+  #card.show { opacity: 1; }
+  #card h1 { font-size: 72px; margin: 0 0 26px; } #card p { font-size: 32px; margin: 8px; color: #cbd5e1; }
+  #card .bar { width: 120px; height: 8px; border-radius: 4px; margin-bottom: 30px; }
+</style>
+<body>
+<div id="top"><b>LinkLeak Guard · 實機 Demo</b><span id="pill">—</span><span class="grp">PPC Final Project · 第九組</span></div>
+
+<div id="win">
+  <div id="bar"><span><i class="dot" style="background:#ef4444"></i><i class="dot" style="background:#f59e0b"></i><i class="dot" style="background:#22c55e"></i></span>
+    <span id="actor">—</span><span id="url">about:blank</span></div>
+  <iframe id="app" name="app"></iframe>
+</div>
+
+<div id="side">
+  <div id="stitle">—</div>
+  <svg viewBox="0 0 640 490">
+    <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker></defs>
+    <!-- edges (ids used by flow()) -->
+    <path id="e1" class="edge" d="M180,46 L426,46" marker-end="url(#arr)"/>
+    <path id="e2" class="edge" d="M436,76 L176,250" marker-end="url(#arr)"/>
+    <path id="e3" class="edge" d="M150,308 C220,372 360,372 430,308" marker-end="url(#arr)"/>
+    <path id="e3g1" class="edge" d="M180,279 L223,279" marker-end="url(#arr)"/>
+    <path id="e3g2" class="edge" d="M383,279 L426,279" marker-end="url(#arr)"/>
+    <path id="e4" class="edge" d="M506,404 L506,312" marker-end="url(#arr)"/>
+    <path id="e5" class="edge" d="M586,433 L622,433 L622,46 L590,46" marker-end="url(#arr)"/>
+    <path id="e6" class="edge" d="M506,192 L506,246" marker-end="url(#arr)"/>
+    <path id="e7" class="edge" d="M506,134 L506,80" marker-end="url(#arr)"/>
+    <text class="elabel" data-e="e1" x="303" y="34" text-anchor="middle">申請重設密碼</text>
+    <text class="elabel" data-e="e2" x="262" y="150" text-anchor="middle">寄出重設信</text>
+    <text class="elabel" data-e="e3" x="290" y="384" text-anchor="middle">直接送審（公開）</text>
+    <text class="elabel" data-e="e3g2" x="303" y="236" text-anchor="middle">經閘道送審</text>
+    <text class="elabel" data-e="e4" x="496" y="366" text-anchor="end">搜尋公開紀錄</text>
+    <text class="elabel" data-e="e5" x="0" y="0" transform="translate(634,250) rotate(90)" text-anchor="middle">用連結改密碼</text>
+    <text class="elabel" data-e="e6" x="496" y="225" text-anchor="end">巡檢公開紀錄</text>
+    <text class="elabel" data-e="e7" x="496" y="113" text-anchor="end">驗證・作廢 token</text>
+    <!-- nodes -->
+    <g class="node" id="U"><rect x="20" y="16" width="160" height="60"/><text x="100" y="42">使用者</text><text class="sub" x="100" y="64">alice</text></g>
+    <g class="node" id="S"><rect x="426" y="16" width="160" height="60"/><text x="506" y="42">DemoMart</text><text class="sub" x="506" y="64">商城網站</text></g>
+    <g class="node llg" id="N"><rect x="426" y="134" width="160" height="58"/><text x="506" y="159">LinkLeak Guard</text><text class="sub" x="506" y="181">模組二：外洩監控</text></g>
+    <g class="node" id="M"><rect x="20" y="250" width="160" height="58"/><text x="100" y="275">Corp 公司</text><text class="sub" x="100" y="297">信箱＋SOAR</text></g>
+    <g class="node llg" id="G"><rect x="223" y="250" width="160" height="58"/><text x="303" y="275">LinkLeak Guard</text><text class="sub" x="303" y="297">模組一：送審閘道</text></g>
+    <g class="node" id="K"><rect x="426" y="250" width="160" height="58"/><text x="506" y="275">urlscan</text><text class="sub" x="506" y="297">公開掃描紀錄</text></g>
+    <g class="node bad" id="A"><rect x="426" y="404" width="160" height="58"/><text x="506" y="438">🕵️ 攻擊者</text></g>
+    <g id="pkts"></g>
+  </svg>
+  <ol id="steps"></ol>
+</div>
+
+<div id="cap">—</div>
+<div id="cur"></div>
+<div id="hl"></div>
+<div id="card"><div class="bar" id="cbar"></div><h1 id="ctitle"></h1><div id="clines"></div></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+function card(title, lines, color) {
+  $("ctitle").textContent = title; $("cbar").style.background = color || "#60a5fa";
+  $("clines").replaceChildren(...lines.map(l => { const p = document.createElement("p"); p.textContent = l; return p; }));
+  $("card").classList.add("show");
+}
+function hideCard() { $("card").classList.remove("show"); }
+function scene(o) {
+  $("pill").textContent = o.pill; $("pill").style.background = o.color; $("stitle").textContent = o.title;
+  $("stitle").style.color = o.color;
+  for (const id of ["U", "S", "N", "M", "G", "K", "A"]) $(id).classList.toggle("ghost", (o.ghost || []).includes(id));
+  for (const [id, sub] of Object.entries(o.labels || {})) { const t = $(id).querySelectorAll("text"); t[0].textContent = sub[0]; t[1].textContent = sub[1]; }
+  for (const e of document.querySelectorAll(".edge")) e.classList.toggle("hidden", (o.hide || []).includes(e.id));
+  for (const l of document.querySelectorAll(".elabel")) l.classList.toggle("hidden", (o.hide || []).includes(l.dataset.e));
+  $("steps").replaceChildren(...o.steps.map((s, i) => { const li = document.createElement("li"); li.textContent = s; li.dataset.n = i + 1; return li; }));
+  flow([]); focus([]);
+}
+function step(i) { [...$("steps").children].forEach((li, k) => { li.className = k < i ? "done" : k === i ? "cur" : ""; }); }
+function focus(ids) { for (const id of ["U", "S", "N", "M", "G", "K", "A"]) $(id).classList.toggle("on", ids.includes(id)); }
+function flow(ids, kind) {
+  $("pkts").replaceChildren();
+  for (const e of document.querySelectorAll(".edge")) e.classList.remove("active", "bad", "good", "info", "warn");
+  for (const l of document.querySelectorAll(".elabel")) l.classList.remove("active");
+  ids.forEach((id, k) => {
+    $(id).classList.add("active", kind); document.querySelector(`.elabel[data-e="${id}"]`)?.classList.add("active");
+    const ns = "http://www.w3.org/2000/svg", c = document.createElementNS(ns, "circle"), m = document.createElementNS(ns, "animateMotion"),
+          mp = document.createElementNS(ns, "mpath");
+    c.setAttribute("class", "pkt " + kind); c.setAttribute("r", 8);
+    m.setAttribute("dur", "1.4s"); m.setAttribute("repeatCount", "indefinite"); m.setAttribute("begin", (k * 0.7) + "s");
+    mp.setAttribute("href", "#" + id); m.append(mp); c.append(m); $("pkts").append(c);
+  });
+}
+function caption(t) { const c = $("cap"); c.textContent = t; c.classList.remove("swap"); void c.offsetWidth; c.classList.add("swap"); }
+function actor(t) { const a = $("actor"); a.textContent = t; a.classList.add("flash"); setTimeout(() => a.classList.remove("flash"), 400); }
+function setUrl(u) { $("url").textContent = u; }
+function load(u) {
+  hl(null);
+  return new Promise(res => { const f = $("app"); f.style.opacity = 0;
+    setTimeout(() => { f.onload = () => { f.onload = null; f.style.opacity = 1; setUrl(u); res(); }; f.src = u; }, 350); });
+}
+function cursor(x, y) { const c = $("cur"); c.style.left = x + "px"; c.style.top = y + "px"; }
+function click() { const c = $("cur"); c.classList.remove("click"); void c.offsetWidth; c.classList.add("click"); }
+function hl(b) { const h = $("hl"); if (!b) { h.style.display = "none"; return; }
+  Object.assign(h.style, { display: "block", left: (b.x - 8) + "px", top: (b.y - 6) + "px", width: (b.width + 16) + "px", height: (b.height + 12) + "px" }); }
+</script>
+</body>
+</html>
