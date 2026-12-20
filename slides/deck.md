@@ -14,6 +14,10 @@ bibliography: |
     author={{The Hacker News}}, year={2022}, url={https://thehackernews.com/2022/11/experts-find-urlscan-security-scanner.html}}
   @misc{urlscanpricing, title={Commercial Plans}, author={{urlscan.io}}, year={2026}, url={https://urlscan.io/pricing/}}
   @misc{urlscanabout, title={Company: About}, author={{urlscan.io}}, year={2026}, url={https://urlscan.io/about/}}
+  @misc{urlscanblog, title={Scan Visibility Best Practices}, author={{urlscan.io}}, year={2022},
+    url={https://urlscan.io/blog/2022/07/27/scan-visibility-best-practices/}}
+  @misc{cfscanner, title={URL Scanner API: Create URL Scan}, author={{Cloudflare}}, year={2026},
+    url={https://developers.cloudflare.com/api/resources/url_scanner/subresources/scans/methods/create/}}
   @misc{mordorsoar, title={Security Orchestration, Automation and Response Market}, author={{Mordor Intelligence}},
     year={2025}, url={https://www.mordorintelligence.com/industry-reports/security-orchestration-automation-and-response-market}}
   @misc{mordoremail, title={Email Security Market}, author={{Mordor Intelligence}}, year={2025},
@@ -21,7 +25,10 @@ bibliography: |
 ---
 
 <style>
-section { --body-size: 16pt !important; --table-size: 14pt !important; --code-size: 13pt !important; }
+section a { overflow-wrap: anywhere; }
+.references .csl-entry { font-size: 11pt !important; margin-bottom: 4px; } .references a { word-break: break-all; }
+section table :is(th, td) { padding: 6px 12px; line-height: 1.35; }
+section { --serif: 'Slide Arrows', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif !important; --body-size: 16pt !important; --table-size: 14pt !important; --code-size: 13pt !important; }
 </style>
 
 # LinkLeak Guard
@@ -62,23 +69,36 @@ https://shop.example/reset-password?token=8f3a9c2e71b4d06a5e...
 
 <!-- _layout: middle -->
 
-```dot {scale=0.95}
+```dot
 digraph G {
-  rankdir=LR; bgcolor="transparent"; nodesep=0.5; ranksep=0.9;
-  node [shape=box, style="rounded,filled", fontname="Noto Serif CJK TC", fontsize=13, fillcolor="#f3f4f6", color="#9ca3af", margin="0.18,0.1"];
-  edge [fontname="Noto Serif CJK TC", fontsize=12, color="#6b7280"];
+  rankdir=TB; bgcolor="transparent"; nodesep=2.6; ranksep=1.0;
+  node [shape=box, style="rounded,filled", fontname="Noto Sans TC", fontsize=16, fillcolor="#f3f4f6", color="#9ca3af", margin="0.3,0.14", width=2.2];
+  edge [fontname="Noto Sans TC", fontsize=14, color="#6b7280", penwidth=1.4];
   A [label="攻擊者", fillcolor="#fee2e2", color="#dc2626"];
-  W [label="網站\n(電商 / SaaS)"];
-  C [label="受害者公司\n郵件閘道 + SOAR"];
-  U [label="urlscan.io\n公開紀錄", fillcolor="#fef3c7", color="#d97706"];
-  A -> W [label="① 對受害者 email\n按「忘記密碼」"];
-  W -> C [label="② 寄出重設信"];
-  C -> U [label="③ 自動以 Public 送審", color="#d97706", fontcolor="#b45309"];
-  U -> A [label="④ 搜尋 domain:網站\n拿到連結、改密碼", color="#dc2626", fontcolor="#b91c1c", constraint=false];
+  W [label="網站（電商／SaaS）"];
+  C [label="受害者公司\n郵件閘道＋SOAR"];
+  U [label="urlscan.io 公開紀錄", fillcolor="#fef3c7", color="#d97706"];
+  {rank=same; A; W;} {rank=same; U; C;}
+  A -> W [label="  ① 用受害者 email 按「忘記密碼」  "];
+  W -> C [label="  ② 寄出重設信"];
+  U -> C [dir=back, label="  ③ 自動以 Public 送審  ", color="#d97706", fontcolor="#b45309"];
+  A -> U [dir=back, label="  ④ 搜尋 domain:網站\n  拿到連結、改密碼", color="#dc2626", fontcolor="#b91c1c"];
 }
 ```
 
-- 研究只**量測**問題；現有對策只有「請使用者把可見度設對」，**沒有可部署的防護工具**
+- 研究只**量測**了問題；urlscan 官方的對策是「請使用者把可見度設對」[@urlscanblog]
+
+## 目的
+### 三個目標，每個都有量得到的指標
+
+<!-- _layout: middle -->
+
+| 目標 | 做法 | PoC 實測 |
+| :-- | :-- | --: |
+| **鑰匙不外流**，不靠人記得設定 | 閘道擋在送審路徑上，強制執行政策 | 召回率 99.7% |
+| **不犧牲社群威脅情資** | 只處理含鑰匙的網址，其餘照常公開 | 誤攔率 0.3% |
+| **外流了也能止血** | 監控公開紀錄，驗證後作廢 token | 數秒內告警 |
+| **不拖慢自動化** | 規則先判斷，只有不確定的才問 LLM | 規則 < 0.1 ms |
 
 ## 解法
 ### LinkLeak Guard：送出前攔下鑰匙，外流後立刻作廢
@@ -88,23 +108,23 @@ digraph G {
 ```dot
 digraph G {
   rankdir=LR; bgcolor="transparent"; nodesep=0.25; ranksep=0.42; newrank=true;
-  node [shape=box, style="rounded,filled", fontname="Noto Serif CJK TC", fontsize=14, fillcolor="#f3f4f6", color="#9ca3af", margin="0.22,0.07"];
-  edge [fontname="Noto Serif CJK TC", fontsize=12, color="#6b7280"];
+  node [shape=box, style="rounded,filled", fontname="Noto Sans TC", fontsize=14, fillcolor="#f3f4f6", color="#9ca3af", margin="0.32,0.1"];
+  edge [fontname="Noto Sans TC", fontsize=12, color="#6b7280"];
   S [label="SOAR /\n郵件閘道"];
   U [label="urlscan.io\n公開紀錄", fillcolor="#fef3c7", color="#d97706"];
-  subgraph cluster_g { label="模組一：送審閘道（SOC 端）"; labeljust=l; fontname="Noto Serif CJK TC"; fontsize=14; fontcolor="#1d4ed8"; style="rounded"; color="#2563eb";
+  subgraph cluster_g { label=<<table border="0" cellpadding="0" cellspacing="0"><tr><td width="290" height="22" fixedsize="true">模組一：送審閘道（SOC 端）</td></tr></table>>; labeljust=l; margin=14; fontname="Noto Sans TC"; fontsize=14; fontcolor="#1d4ed8"; style="rounded"; color="#2563eb";
     R [label="① 規則層\n參數名、JWT、熵值", fillcolor="#dbeafe"];
     L [label="② LLM 層\n只看「不確定」", fillcolor="#dbeafe"];
-    P [label="③ 政策\n照送 / 遮罩+private / 不送", fillcolor="#dbeafe"];
+    P [label="③ 政策\n照送／遮罩／不送", fillcolor="#dbeafe"];
   }
-  subgraph cluster_m { label="模組二：外洩監控（網站端）"; labeljust=r; fontname="Noto Serif CJK TC"; fontsize=14; fontcolor="#15803d"; style="rounded"; color="#16a34a";
+  subgraph cluster_m { label=<<table border="0" cellpadding="0" cellspacing="0"><tr><td width="290" height="22" fixedsize="true">模組二：外洩監控（網站端）</td></tr></table>>; labeljust=r; margin=14; fontname="Noto Sans TC"; fontsize=14; fontcolor="#15803d"; style="rounded"; color="#16a34a";
     X [label="告警 →\n一鍵作廢 token", fillcolor="#dcfce7"];
     K [label="拿 token 查自家 DB\n（不點連結）", fillcolor="#dcfce7"];
     M [label="定期搜尋\ndomain:自家網域", fillcolor="#dcfce7"];
   }
   {rank=same; R; X;} {rank=same; L; K;} {rank=same; P; M;}
-  S -> R; R -> L [label="不確定"]; L -> P; P -> U [label="送審", color="#2563eb", fontcolor="#1d4ed8"];
-  X -> K [dir=back]; K -> M [dir=back]; M -> U [dir=back, label="搜尋", color="#d97706", fontcolor="#b45309"];
+  S -> R; R -> L [label="　不確定　"]; L -> P; P -> U [label="　送審　", color="#2563eb", fontcolor="#1d4ed8"];
+  X -> K [dir=back]; K -> M [dir=back]; M -> U [dir=back, label="　搜尋　", color="#d97706", fontcolor="#b45309"];
 }
 ```
 
@@ -120,6 +140,53 @@ digraph G {
 - 稽核紀錄**只存遮罩後網址**；token 作廢後立即刪除
 - 儀表板防 XSS；管理 API 需金鑰
 - LLM 出錯或拒答 → **fail closed**（當作有鑰匙）
+
+## 差異
+### 現有產品各管一段，沒有人處理「網址本身就是鑰匙」
+
+<!-- _layout: middle -->
+
+| 現有做法 | 它做什麼 | 為什麼擋不住 |
+| :-- | :-- | :-- |
+| urlscan 可見度設定[@urlscanblog] | 使用者自選公開或私人 | 靠人設對，設錯沒人發現 |
+| Cloudflare URL Scanner[@cfscanner] | 疑似個資的掃描自動不公開 | 只管自家；網址已送出才處理 |
+| DLP（如 Microsoft Purview） | 擋卡號、身分證等外流 | 隨機 token 看起來不像個資 |
+| 金鑰掃描（GitGuardian 等） | 找程式碼裡的 API key | 認固定前綴，重設 token 沒有 |
+| 外洩憑證監控（如 SpyCloud） | 監控外洩的帳號密碼 | 不看掃描服務，也不能作廢 |
+
+<style scoped>table { font-size: 13pt; }</style>
+
+## 差異
+### 不是串接兩個工具：三個現有產品沒有的核心技術
+
+<!-- _layout: "a b c" "d d d" / 1fr 1fr 1fr middle -->
+
+::: a
+> [!NOTE] ① 認得「沒有格式的鑰匙」
+> 重設 token 是隨機字串，沒有前綴可比對；我們用參數語意、路徑、熵值判斷，不確定才問 LLM
+>
+> ➔ 實測誤攔率僅 0.3%
+:::
+
+::: b
+> [!TIP] ② 遮罩，而不是封鎖
+> 只拿掉鑰匙並改 private；其他網址照常公開，社群情資不受影響
+>
+> ➔ DLP 只能擋或放
+:::
+
+::: c
+> [!IMPORTANT] ③ 發信方的閉環
+> 發現外洩 → 查自家 DB 驗證（不點連結，點了可能用掉 token）→ 一鍵作廢
+>
+> ➔ 監控產品只會通知
+:::
+
+::: d
+- urlscan 和 SOAR 是**被保護的對象**，不是我們的元件；偵測器本身不綁定任何掃描服務
+:::
+
+<style scoped>.area-a, .area-b, .area-c { align-self: stretch; } .admonition { height: 100%; box-sizing: border-box; padding: 10px 14px; } .admonition p { line-height: 1.5; }</style>
 
 ## 市場
 ### 切入 SOAR × 郵件安全，3 年目標 370 家客戶
@@ -163,7 +230,7 @@ digraph G {
 ![](figures/reset-dead.png)
 
 ## PoC
-### GitHub 公開、一行指令重現
+### GitHub 公開、三行指令重現
 
 <!-- _layout: middle -->
 
@@ -183,4 +250,4 @@ python eval/evaluate.py  # 重現評估結果
 > [!SUMMARY] LinkLeak Guard
 > 鑰匙**送出前被攔下**，**外流後第一時間作廢**，同時不犧牲社群的威脅情資。
 
-**下一步**：實測 LLM 層、找 SOC 人員試用收集回饋、支援更多掃描服務
+**下一步**：找 SOC 人員試用收集回饋、支援更多掃描服務（VirusTotal、Cloudflare）
