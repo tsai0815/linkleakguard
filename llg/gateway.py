@@ -9,14 +9,14 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 from fastapi import Body, FastAPI, Header
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from . import monitor
-from .detector import SAFE, UNCERTAIN, classify, mask
+from .detector import SAFE, SENSITIVE, UNCERTAIN, Verdict, classify, mask, rule_check
 
 POLICIES = {"private", "mask", "mask_private", "block"}
 
@@ -36,7 +36,8 @@ class DB:
               latency_ms REAL, upstream_status INTEGER, upstream_uuid TEXT);
             CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY, detected_at REAL, scan_id TEXT, scan_time TEXT,
               masked_url TEXT, token TEXT, account TEXT, state TEXT, reasons TEXT, source TEXT, revoked_at REAL);
-            CREATE TABLE IF NOT EXISTS seen(scan_id TEXT PRIMARY KEY);""")
+            CREATE TABLE IF NOT EXISTS seen(scan_id TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS learned(host TEXT, param TEXT, learned_at REAL, PRIMARY KEY(host, param));""")
 
     def q(self, sql, args=()):
         with self.lock, self.conn:
@@ -59,6 +60,13 @@ class DB:
     def get_alert(self, alert_id):
         rows, _ = self.q("SELECT * FROM alerts WHERE id=?", (alert_id,))
         return rows[0] if rows else None
+
+    def learn(self, host, param):
+        """A (host, query parameter) the issuing site confirmed carries a key."""
+        self.q("INSERT OR IGNORE INTO learned VALUES(?, ?, ?)", (host.lower(), param, time.time()))
+
+    def learned_params(self, host):
+        return {r["param"] for r in self.q("SELECT param FROM learned WHERE host=?", (host,))[0]}
 
     def mark_revoked(self, alert_id):
         self.q("UPDATE alerts SET state='revoked', token=NULL, revoked_at=? WHERE id=?", (time.time(), alert_id))
@@ -83,11 +91,23 @@ def _host_in(host, domains):
     return any(host == d or host.endswith("." + d) for d in domains)
 
 
+def learned_check(url: str):
+    """Keys the leak monitor confirmed with the issuing site: masked by rule, no LLM call."""
+    parts = urlsplit(url)
+    known = db.learned_params((parts.hostname or "").lower())
+    hits = [(n, val) for n, val in parse_qsl(parts.query, keep_blank_values=True) if n in known and val]
+    if not hits:
+        return None
+    v = rule_check(url)  # keep whatever else the rules found
+    return Verdict(SENSITIVE, [f"site-confirmed key '{n}'" for n, _ in hits] + v.reasons,
+                   list(dict.fromkeys([val for _, val in hits] + v.secrets)), by="monitor")
+
+
 def decide(url: str, requested: str):
     """Returns (action, url_to_send, visibility_to_send, verdict)."""
     host = (urlsplit(url).hostname or "").lower()
     nosend = [d.strip().lower() for d in os.environ.get("LLG_NOSEND_DOMAINS", "").split(",") if d.strip()]
-    v = classify(url)
+    v = learned_check(url) or classify(url)
     if _host_in(host, nosend):
         return "block", None, None, v
     if v.label == SAFE:
@@ -145,6 +165,11 @@ def alerts(limit: int = 200):
     for r in rows:
         r["revocable"] = bool(r.pop("token"))  # the token itself never leaves the gateway
     return rows
+
+
+@app.get("/api/learned")
+def learned():
+    return db.q("SELECT * FROM learned ORDER BY learned_at DESC")[0]
 
 
 @app.get("/api/stats")

@@ -107,29 +107,31 @@ digraph G {
 
 ```dot
 digraph G {
-  rankdir=LR; bgcolor="transparent"; nodesep=0.25; ranksep=0.42; newrank=true;
+  rankdir=LR; bgcolor="transparent"; nodesep=0.7; ranksep=0.42; newrank=true;
   node [shape=box, style="rounded,filled", fontname="Noto Sans TC", fontsize=14, fillcolor="#f3f4f6", color="#9ca3af", margin="0.32,0.1"];
   edge [fontname="Noto Sans TC", fontsize=12, color="#6b7280"];
   S [label="SOAR /\n郵件閘道"];
   U [label="urlscan.io\n公開紀錄", fillcolor="#fef3c7", color="#d97706"];
-  subgraph cluster_g { label=<<table border="0" cellpadding="0" cellspacing="0"><tr><td width="290" height="22" fixedsize="true">模組一：送審閘道（SOC 端）</td></tr></table>>; labeljust=l; margin=14; fontname="Noto Sans TC"; fontsize=14; fontcolor="#1d4ed8"; style="rounded"; color="#2563eb";
+  subgraph cluster_g { label=<<table border="0" cellpadding="0" cellspacing="0"><tr><td width="290" height="22" fixedsize="true">模組一：送審閘道（防自己外洩）</td></tr></table>>; labeljust=l; margin=14; fontname="Noto Sans TC"; fontsize=14; fontcolor="#1d4ed8"; style="rounded"; color="#2563eb";
     R [label="① 規則層\n參數名、JWT、熵值", fillcolor="#dbeafe"];
     L [label="② LLM 層\n只看「不確定」", fillcolor="#dbeafe"];
     P [label="③ 政策\n照送／遮罩／不送", fillcolor="#dbeafe"];
   }
-  subgraph cluster_m { label=<<table border="0" cellpadding="0" cellspacing="0"><tr><td width="290" height="22" fixedsize="true">模組二：外洩監控（網站端）</td></tr></table>>; labeljust=r; margin=14; fontname="Noto Sans TC"; fontsize=14; fontcolor="#15803d"; style="rounded"; color="#16a34a";
+  subgraph cluster_m { label=<<table border="0" cellpadding="0" cellspacing="0"><tr><td width="290" height="22" fixedsize="true">模組二：外洩監控（防別人外洩）</td></tr></table>>; labeljust=r; margin=14; fontname="Noto Sans TC"; fontsize=14; fontcolor="#15803d"; style="rounded"; color="#16a34a";
     X [label="告警 →\n一鍵作廢 token", fillcolor="#dcfce7"];
     K [label="拿 token 查自家 DB\n（不點連結）", fillcolor="#dcfce7"];
     M [label="定期搜尋\ndomain:自家網域", fillcolor="#dcfce7"];
   }
   {rank=same; R; X;} {rank=same; L; K;} {rank=same; P; M;}
   S -> R; R -> L [label="　不確定　"]; L -> P; P -> U [label="　送審　", color="#2563eb", fontcolor="#1d4ed8"];
+  K -> R [style=dashed, color="#16a34a", fontcolor="#15803d", constraint=false, label="　確認過的鑰匙 → 規則　"];
   X -> K [dir=back]; K -> M [dir=back]; M -> U [dir=back, label="　搜尋　", color="#d97706", fontcolor="#b45309"];
 }
 ```
 
-- **模組一（SOC）**：相容 urlscan API，SOAR 只改一個網址；有鑰匙就**遮罩＋強制 private**，沒鑰匙照常公開
-- **模組二（網站方）**：監控公開紀錄，拿 token 查自家 DB（**不點連結**），一鍵作廢
+- **同一個客戶：企業資安團隊**，既收信（SOAR 送審員工的信），也發信（自家網域的連結）
+- **模組一**：SOAR 只改一個網址；有鑰匙就**遮罩＋private**，沒鑰匙照常公開
+- **模組二**：盯自家網域的公開紀錄，查自家 DB（**不點連結**）後一鍵作廢，並把確認過的鑰匙**教給模組一**
 
 ## 解法
 ### 防護工具自己不能變成外洩點
@@ -183,7 +185,8 @@ digraph G {
 :::
 
 ::: d
-- urlscan 和 SOAR 是**被保護的對象**，不是我們的元件；偵測器本身不綁定任何掃描服務
+- **兩個模組互相學習**：模組二向網站確認過的鑰匙，自動變成模組一的規則，連偵測器漏掉的短代碼（如訂位代號）也學得到
+- urlscan 和 SOAR 是**被保護的對象**，不是我們的元件
 :::
 
 <style scoped>.area-a, .area-b, .area-c { align-self: stretch; } .admonition { height: 100%; box-sizing: border-box; padding: 10px 14px; } .admonition p { line-height: 1.5; }</style>
@@ -199,6 +202,7 @@ digraph G {
 | **SAM** | 1.1–3.7 億美元／年 | 約 1.9–6.2 萬個 SOAR 用戶 × 年費 6,000 美元（假設） |
 | **SOM** | 220 萬美元／年 | 3 年取得 1%，約 370 家 |
 
+- **一個買家買兩個模組**：有 SOAR 的企業資安團隊，同時防自己外洩、防別人外洩
 - 兩個市場年成長 **12–19%**；先從 urlscan 的 650+ 付費客戶與 SOAR 套件市集切入
 
 ## 可行性

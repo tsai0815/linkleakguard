@@ -2,6 +2,7 @@
 import json
 import os
 import time
+from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 
@@ -36,18 +37,28 @@ def poll(db) -> int:
             if not scan_id or not url or db.seen(scan_id):
                 continue
             v = classify(url)
-            if v.label == SAFE:
-                continue
+            parts = urlsplit(url)
+            params = parse_qsl(parts.query, keep_blank_values=True)
+            # Our own domain: the site's backend is ground truth, so also ask about the values the rules let pass
+            # (a 6-character booking code looks like nothing to a detector).
+            # ponytail: one check call per query value; batch the site API if a domain has long query strings.
+            candidates = list(dict.fromkeys(v.secrets + [val for _, val in params if val]))
             token, state, account = None, "unchecked", None
             if _env("LLG_SITE_API"):
-                for s in v.secrets:
+                state = "not-ours"
+                for s in candidates:
                     info = site_call("check", s)
                     if info["state"] != "unknown":
                         token, state, account = s, info["state"], info["account"]
+                        # Confirmed key: teach the gateway (module 1) to mask this parameter on this host by rule.
+                        for name, val in params:
+                            if val == s:
+                                db.learn(parts.hostname or "", name)
                         break
-                else:
-                    state = "not-ours"
-            alert_id = db.add_alert(scan_id=scan_id, scan_time=task.get("time", ""), masked_url=mask(url, v.secrets),
+            if v.label == SAFE and not token:
+                continue
+            secrets = v.secrets + [token] if token else v.secrets
+            alert_id = db.add_alert(scan_id=scan_id, scan_time=task.get("time", ""), masked_url=mask(url, secrets),
                                     token=token if state == "valid" else None, account=account, state=state,
                                     reasons=json.dumps(v.reasons, ensure_ascii=False), source=base)
             new_alerts += 1

@@ -2,8 +2,11 @@
 
 Security tools send URLs to public scanning services such as urlscan.io. Some URLs are keys in themselves: password-reset links, document-share links, JWTs. LinkLeak Guard stops those keys from going public.
 
-- **Module 1 · Submission gateway**: a proxy with the same API as urlscan (`POST /api/v1/scan/`). Before sending a URL, it checks whether the URL carries a key. If it does, the gateway forces a private scan and masks the token, or does not send the URL at all. URLs with no key are passed on unchanged, so the community's threat intelligence loses nothing.
-- **Module 2 · Leak monitor**: polls public scan records for your own domain. When it finds a link your site issued, it asks your site's backend whether the token is still valid. It then raises an alert with a one-click revoke (or revokes automatically). It never opens the leaked link.
+It is built for one customer, a company's security team, which both receives links (its SOAR submits employees' mail) and issues them (its own domains send reset and share links). The two modules cover the two ways its keys leak:
+
+- **Module 1 · Submission gateway** (stops its own SOAR leaking keys): a proxy with the same API as urlscan (`POST /api/v1/scan/`). Before sending a URL, it checks whether the URL carries a key. If it does, the gateway forces a private scan and masks the token, or does not send the URL at all. URLs with no key are passed on unchanged, so the community's threat intelligence loses nothing.
+- **Module 2 · Leak monitor** (catches its keys leaked by someone else's SOAR): polls public scan records for your own domain. When it finds a link your site issued, it asks your site's backend whether the token is still valid. It then raises an alert with a one-click revoke (or revokes automatically). It never opens the leaked link.
+- **The two modules learn from each other**: once the site's backend confirms a token, the monitor records which parameter on which host carried it, and the gateway masks that parameter by rule from then on, without asking the LLM. This also catches keys the detector misses, such as a 6-character booking code (shown in the dashboard under 模組二教給模組一的鑰匙規則).
 
 Background and motivation: [`ref/`](ref/) (the product proposal); LeakyLinks, IEEE S&P 2026.
 

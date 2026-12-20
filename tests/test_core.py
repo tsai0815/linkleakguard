@@ -40,3 +40,26 @@ def test_policy(monkeypatch):
     assert decide("https://phish.example.net/login.php", "public")[:3] == ("pass", "https://phish.example.net/login.php", "public")
     monkeypatch.setenv("LLG_NOSEND_DOMAINS", "shop.example")
     assert decide(RESET, "public")[0] == "block"
+
+
+def test_monitor_teaches_gateway(monkeypatch):
+    """Module 2 confirms a key with the site's backend; module 1 then masks that parameter by rule."""
+    from llg import monitor
+    from llg.gateway import db
+    leaked = "https://air.example/manage?pnr=K7XQ2M&lastName=Chen"
+    assert decide(leaked, "public")[0] == "pass"  # a 6-character booking code: the rules see nothing
+
+    class Search:
+        def raise_for_status(self): pass
+        def json(self): return {"results": [{"_id": "scan-1", "task": {"url": leaked}}]}
+    monkeypatch.setenv("LLG_MONITOR_DOMAINS", "air.example")
+    monkeypatch.setenv("LLG_SITE_API", "http://site.invalid")
+    monkeypatch.setattr(monitor.httpx, "get", lambda *a, **k: Search())
+    monkeypatch.setattr(monitor, "site_call", lambda action, t: {"state": "used", "account": "a@x"} if t == "K7XQ2M"
+                        else {"state": "unknown", "account": None})
+    assert monitor.poll(db) == 1
+    assert "K7XQ2M" not in db.q("SELECT masked_url FROM alerts")[0][0]["masked_url"]
+
+    action, url, vis, v = decide("https://air.example/manage?pnr=Q2W9ZP&lastName=Lin", "public")
+    assert (action, vis, v.by) == ("mask_private", "private", "monitor") and "Q2W9ZP" not in url
+    assert decide("https://other.example/manage?pnr=Q2W9ZP", "public")[0] == "pass"  # learned per host only
