@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>LinkLeak Guard</title>
+<style>
+  :root { --ink:#1d2330; --quiet:#6b7280; --line:#e5e7eb; --bad:#b42318; --warn:#b54708; --ok:#067647; --accent:#3538cd; }
+  body { font: 14px/1.5 system-ui, "Noto Sans TC", sans-serif; color: var(--ink); margin: 0; background: #f8f9fb; }
+  header { padding: 16px 28px; background: #fff; border-bottom: 1px solid var(--line); display: flex; gap: 24px; align-items: baseline; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  main { padding: 20px 28px; display: grid; gap: 24px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; overflow-x: auto; }
+  .stats { display: flex; gap: 20px; flex-wrap: wrap; color: var(--quiet); }
+  .stats b { color: var(--ink); font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--quiet); font-weight: 500; white-space: nowrap; }
+  td.url { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; max-width: 520px; }
+  .tag { display: inline-block; padding: 0 8px; border-radius: 10px; font-size: 12px; border: 1px solid currentColor; white-space: nowrap; }
+  .pass, .not-ours, .unknown { color: var(--ok); }
+  .mask_private, .private, .mask, .revoked { color: var(--warn); }
+  .block, .valid { color: var(--bad); }
+  .reasons { color: var(--quiet); font-size: 12px; }
+  button { font: inherit; padding: 3px 12px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+  button.ghost { background: #fff; color: var(--accent); }
+  tr.new { animation: flash 2s; }
+  @keyframes flash { from { background: #fef3f2; } to { background: transparent; } }
+</style>
+<header>
+  <h1>🔑 LinkLeak Guard</h1>
+  <div class="stats" id="stats"></div>
+</header>
+<main>
+  <section>
+    <h2>外洩告警（模組二：外洩監控）
+      <button class="ghost" id="run">立即查詢</button> <span class="reasons" id="monitor"></span></h2>
+    <table><thead><tr><th>偵測時間</th><th>偵測耗時</th><th>公開紀錄中的網址（已遮罩）</th><th>帳號</th><th>Token 狀態</th><th></th></tr></thead>
+      <tbody id="alerts"></tbody></table>
+  </section>
+  <section>
+    <h2>送審稽核紀錄（模組一：送審閘道）</h2>
+    <table><thead><tr><th>時間</th><th>原始網址（已遮罩）</th><th>判斷</th><th>處理</th><th>可見度</th><th>延遲</th></tr></thead>
+      <tbody id="audit"></tbody></table>
+  </section>
+</main>
+<script>
+// URLs come from attackers and strangers: build every cell with textContent, never innerHTML.
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const tag = (text) => el("span", text, "tag " + text);
+const hhmmss = (t) => new Date(t * 1000).toLocaleTimeString("zh-TW", { hour12: false });
+const ACTION = { pass: "照送", private: "改 private", mask: "遮罩", mask_private: "遮罩＋private", block: "不送" };
+const STATE = { valid: "仍有效", revoked: "已作廢", used: "已使用", expired: "已過期", unknown: "非本站", "not-ours": "非本站", unchecked: "未比對" };
+let seenAudit = 0, seenAlert = 0;
+
+async function refresh() {
+  const [audit, alerts, stats] = await Promise.all(["audit", "alerts", "stats"].map(p => fetch("/api/" + p).then(r => r.json())));
+
+  const s = document.getElementById("stats"); s.replaceChildren();
+  s.append(el("span", "政策：" + stats.policy));
+  for (const a of stats.by_action) { const sp = el("span", (ACTION[a.action] || a.action) + " "); sp.append(el("b", a.n)); s.append(sp); }
+  const total = stats.by_action.reduce((x, a) => x + a.n, 0);
+  if (total) s.append(el("span", "平均延遲 " + (stats.by_action.reduce((x, a) => x + a.ms * a.n, 0) / total).toFixed(2) + " ms"));
+  document.getElementById("monitor").textContent = stats.monitor_domains ? `監控 ${stats.monitor_domains} · ${stats.monitor}` : "未設定 LLG_MONITOR_DOMAINS";
+
+  const tb = document.getElementById("audit"); tb.replaceChildren();
+  for (const r of audit) {
+    const tr = el("tr"); if (r.id > seenAudit && seenAudit) tr.className = "new";
+    const u = el("td", r.url, "url"); u.append(el("div", JSON.parse(r.reasons).join("；"), "reasons"));
+    const act = el("td"); act.append(tag(r.action)); act.append(el("div", ACTION[r.action], "reasons"));
+    tr.append(el("td", hhmmss(r.time)), u, el("td", r.label + (r.decided_by === "llm" ? "（LLM）" : "")), act,
+              el("td", r.action === "block" ? "—" : `${r.requested} → ${r.sent}`), el("td", r.latency_ms + " ms"));
+    tb.append(tr);
+  }
+  seenAudit = Math.max(seenAudit, ...audit.map(r => r.id), 0);
+
+  const ab = document.getElementById("alerts"); ab.replaceChildren();
+  for (const a of alerts) {
+    const tr = el("tr"); if (a.id > seenAlert && seenAlert) tr.className = "new";
+    const scanT = Date.parse(a.scan_time) / 1000;
+    const delay = isNaN(scanT) ? "—" : Math.max(0, a.detected_at - scanT).toFixed(1) + " s";
+    const st = el("td"); st.append(tag(a.state)); st.append(el("div", STATE[a.state] || "", "reasons"));
+    const btn = el("td");
+    if (a.revocable) { const b = el("button", "一鍵作廢 token"); b.onclick = () => act(`/api/alerts/${a.id}/revoke`); btn.append(b); }
+    tr.append(el("td", hhmmss(a.detected_at)), el("td", delay), el("td", a.masked_url, "url"), el("td", a.account || "—"), st, btn);
+    ab.append(tr);
+  }
+  seenAlert = Math.max(seenAlert, ...alerts.map(a => a.id), 0);
+}
+
+async function act(path) {
+  const r = await fetch(path, { method: "POST" });
+  if (!r.ok) alert((await r.json()).error || r.status);
+  refresh();
+}
+document.getElementById("run").onclick = () => act("/api/monitor/run");
+refresh(); setInterval(refresh, 2000);
+</script>
+</html>
