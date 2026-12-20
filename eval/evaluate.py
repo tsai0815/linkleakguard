@@ -1,7 +1,7 @@
 """Measure the detector on eval/dataset.csv: recall, false-block rate, rule coverage, latency.
 
   python eval/evaluate.py          # rules only; uncertain URLs count as blocked (the gateway fails closed)
-  python eval/evaluate.py --llm    # uncertain URLs go to the LLM (needs Anthropic credentials, costs money)
+  python eval/evaluate.py --llm    # uncertain URLs go to the LLM (provider from LLG_LLM: gemini | on = Claude)
 """
 import csv
 import statistics

@@ -21,7 +21,7 @@ SOAR / mail gateway ──POST /api/v1/scan/──▶ LinkLeak Guard :8000 ─�
 
 | File | Role |
 | --- | --- |
-| `llg/detector.py` | Rule layer, LLM layer (Claude), masking |
+| `llg/detector.py` | Rule layer, LLM layer (Gemini or Claude), masking |
 | `llg/gateway.py` | FastAPI gateway, policy, audit log, dashboard API |
 | `llg/monitor.py` | Leak monitor (polling, dedup, check, revoke) |
 | `llg/dashboard.html` | Dashboard |
@@ -39,7 +39,7 @@ cp .env.example .env
 python3 -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-LLM layer (optional): `ant auth login`, or set `ANTHROPIC_API_KEY`. Without credentials, `LLG_LLM=off` still runs. URLs the rules are unsure about are then treated as containing a key (fail closed).
+LLM layer (optional): `LLG_LLM=gemini` with a free key from [Google AI Studio](https://aistudio.google.com/apikey) in `GEMINI_API_KEY`, or `LLG_LLM=on` for Claude (`ant auth login` or `ANTHROPIC_API_KEY`). Gemini's free tier may use prompts to improve Google's products, so use it only with test data; a real deployment needs a paid tier, since the URLs it sees can hold live tokens. Without credentials, `LLG_LLM=off` still runs. URLs the rules are unsure about are then treated as containing a key (fail closed).
 
 ## Demo (about 2 minutes)
 
@@ -59,7 +59,7 @@ The demo runs entirely offline. To use the real urlscan.io, set `LLG_SCAN_BASE=h
 ```bash
 python eval/make_dataset.py      # rebuilds eval/dataset.csv (fixed seed)
 python eval/evaluate.py          # rules only; uncertain counts as blocked
-python eval/evaluate.py --llm    # uncertain URLs go to the LLM (calls the API and costs money)
+python eval/evaluate.py --llm    # uncertain URLs go to the LLM set by LLG_LLM (Gemini free tier is enough)
 ```
 
 Rules only (2026-12-20, 620 URLs):

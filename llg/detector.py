@@ -133,25 +133,38 @@ LLM_SCHEMA = {
 
 @lru_cache(maxsize=4096)
 def llm_check(url: str, notes: str) -> tuple:
-    """Returns (sensitive: bool | None, reason). None = LLM unavailable or declined."""
-    if os.environ.get("LLG_LLM", "on") == "off":
+    """Returns (sensitive: bool | None, reason). None = LLM unavailable or declined.
+
+    LLG_LLM: off | on / anthropic (Claude, default) | gemini (Gemini API, free tier works).
+    """
+    provider = os.environ.get("LLG_LLM", "on")
+    if provider == "off":
         return None, "LLM disabled"
+    prompt = LLM_PROMPT.format(url=url, notes=notes)
     try:
-        import anthropic
-        client = anthropic.Anthropic()
-        resp = client.beta.messages.create(
-            model=os.environ.get("LLG_LLM_MODEL", "claude-opus-5-5"),
-            max_tokens=2048,
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            output_config={"effort": "low", "format": {"type": "json_schema", "schema": LLM_SCHEMA}},
-            messages=[{"role": "user", "content": LLM_PROMPT.format(url=url, notes=notes)}],
-        )
-    except Exception as e:  # no credentials, network, API error: caller fails closed
+        if provider == "gemini":
+            from google import genai
+            resp = genai.Client().models.generate_content(  # reads GEMINI_API_KEY
+                model=os.environ.get("LLG_GEMINI_MODEL", "gemini-flash-latest"),
+                contents=prompt,
+                config={"response_mime_type": "application/json", "response_json_schema": LLM_SCHEMA},
+            )
+            text = resp.text or ""  # None when Gemini blocks the prompt: unparseable → fail closed
+        else:
+            import anthropic
+            resp = anthropic.Anthropic().beta.messages.create(
+                model=os.environ.get("LLG_LLM_MODEL", "claude-opus-5-5"),
+                max_tokens=2048,
+                betas=["server-side-fallback-2026-07-01"],
+                fallbacks="default",
+                output_config={"effort": "low", "format": {"type": "json_schema", "schema": LLM_SCHEMA}},
+                messages=[{"role": "user", "content": prompt}],
+            )
+            if resp.stop_reason == "refusal":
+                return None, "LLM declined"
+            text = next((b.text for b in resp.content if b.type == "text"), "")
+    except Exception as e:  # no credentials, network, API error, quota: caller fails closed
         return None, f"LLM error: {type(e).__name__}"
-    if resp.stop_reason == "refusal":
-        return None, "LLM declined"
-    text = next((b.text for b in resp.content if b.type == "text"), "")
     try:
         data = json.loads(text)
         return bool(data["sensitive"]), str(data["reason"])
